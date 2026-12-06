@@ -23,6 +23,8 @@ namespace DepotDownloader
         public string BetaPassword { get; set; }
 
         public bool VerifyAll { get; set; }
+        public bool SkipLocalValidation { get; set; }
+        public string PreviousManifestPath { get; set; }
 
         public int MaxDownloads { get; set; }
 

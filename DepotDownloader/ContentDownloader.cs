@@ -759,15 +759,20 @@ namespace DepotDownloader
             DepotManifest oldManifest = null;
             DepotManifest newManifest = null;
             var configDir = Path.Combine(depot.InstallDir, CONFIG_DIR);
+            var pendingUpdatePath = Path.Combine(configDir, $"{depot.DepotId}.update-in-progress");
 
             var lastManifestId = INVALID_MANIFEST_ID;
             DepotConfigStore.Instance.InstalledManifestIDs.TryGetValue(depot.DepotId, out lastManifestId);
 
-            // In case we have an early exit, this will force equiv of verifyall next run.
-            DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = INVALID_MANIFEST_ID;
-            DepotConfigStore.Save();
-
-            if (lastManifestId != INVALID_MANIFEST_ID)
+            // Keep the last successful manifest even if a subsequent update is interrupted.
+            if (Config.PreviousManifestPath != null)
+            {
+                oldManifest = DepotManifest.LoadFromFile(Config.PreviousManifestPath);
+                if (oldManifest == null || oldManifest.DepotID != depot.DepotId)
+                    throw new ContentDownloaderException($"Previous manifest does not belong to depot {depot.DepotId}.");
+                lastManifestId = oldManifest.ManifestGID;
+            }
+            else if (lastManifestId != INVALID_MANIFEST_ID)
             {
                 // We only have to show this warning if the old manifest ID was different
                 var badHashWarning = (lastManifestId != depot.ManifestId);
@@ -917,6 +922,26 @@ namespace DepotDownloader
             var filesAfterExclusions = newManifest.Files.AsParallel().Where(f => TestIsFileIncluded(f.FileName)).ToList();
             var allFileNames = new HashSet<string>(filesAfterExclusions.Count);
 
+            if (File.Exists(pendingUpdatePath) && !Config.VerifyAll)
+                throw new ContentDownloaderException($"An earlier update was interrupted; its last successful manifest is preserved. Resolve the interrupted update before reusing local data: {pendingUpdatePath}");
+
+            if (Config.SkipLocalValidation)
+            {
+                var oldFileNames = oldManifest?.Files.Select(f => f.FileName).ToHashSet();
+                foreach (var file in filesAfterExclusions.Where(f => !f.Flags.HasFlag(EDepotFileFlag.Directory)))
+                {
+                    var pendingPath = Path.Combine(stagingDir, file.FileName);
+                    if (File.Exists(pendingPath))
+                        throw new ContentDownloaderException($"Interrupted update left a staging file; preserving it: {pendingPath}");
+                    if (File.Exists(Path.Combine(depot.InstallDir, file.FileName)) &&
+                        (oldFileNames == null || !oldFileNames.Contains(file.FileName)))
+                        throw new ContentDownloaderException($"An existing file has no entry in the previous manifest; refusing to redownload it automatically: {file.FileName}");
+                }
+            }
+
+            // Record a possibly interrupted update separately from the last successful manifest.
+            File.WriteAllText(pendingUpdatePath, $"{lastManifestId} {depot.ManifestId}");
+
             // Pre-process
             filesAfterExclusions.ForEach(file =>
             {
@@ -1015,6 +1040,7 @@ namespace DepotDownloader
 
             DepotConfigStore.Instance.InstalledManifestIDs[depot.DepotId] = depot.ManifestId;
             DepotConfigStore.Save();
+            File.Delete(Path.Combine(depot.InstallDir, CONFIG_DIR, $"{depot.DepotId}.update-in-progress"));
 
             Console.WriteLine("Depot {0} - Downloaded {1} bytes ({2} bytes uncompressed)", depot.DepotId, depotCounter.depotBytesCompressed, depotCounter.depotBytesUncompressed);
         }
@@ -1044,6 +1070,8 @@ namespace DepotDownloader
             // This may still exist if the previous run exited before cleanup
             if (File.Exists(fileStagingPath))
             {
+                if (Config.SkipLocalValidation)
+                    throw new ContentDownloaderException($"Interrupted update left a staging file; preserving it: {fileStagingPath}");
                 File.Delete(fileStagingPath);
             }
 
@@ -1102,7 +1130,11 @@ namespace DepotDownloader
 
                         var copyChunks = new List<ChunkMatch>();
 
-                        using (var fsOld = File.Open(fileFinalPath, FileMode.Open))
+                        if (Config.SkipLocalValidation)
+                        {
+                            copyChunks.AddRange(orderedChunks);
+                        }
+                        else using (var fsOld = File.Open(fileFinalPath, FileMode.Open))
                         {
                             foreach (var match in orderedChunks)
                             {
@@ -1154,7 +1186,8 @@ namespace DepotDownloader
                 }
                 else
                 {
-                    // No old manifest or file not in old manifest. We must validate.
+                    if (Config.SkipLocalValidation)
+                        throw new ContentDownloaderException($"Existing file has no previous manifest entry; refusing to redownload it automatically: {fileFinalPath}");
 
                     using var fs = File.Open(fileFinalPath, FileMode.Open);
                     if ((ulong)fi.Length != file.TotalSize)

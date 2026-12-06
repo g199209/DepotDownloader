@@ -129,6 +129,9 @@ namespace DepotDownloader
 
             if (File.Exists(filename))
             {
+                if (ContentDownloader.Config.SkipLocalValidation)
+                    return DepotManifest.LoadFromFile(filename);
+
                 byte[] expectedChecksum;
 
                 try
@@ -153,6 +156,9 @@ namespace DepotDownloader
             }
 
             // Try converting legacy manifest format.
+            // Legacy decoding computes a checksum, so fetch a Steam-format manifest instead.
+            if (ContentDownloader.Config.SkipLocalValidation)
+                return null;
             filename = Path.Combine(directory, string.Format("{0}_{1}.bin", depotId, manifestId));
 
             if (File.Exists(filename))
@@ -196,7 +202,8 @@ namespace DepotDownloader
             {
                 var filename = Path.Combine(directory, string.Format("{0}_{1}.manifest", manifest.DepotID, manifest.ManifestGID));
                 manifest.SaveToFile(filename);
-                File.WriteAllBytes(filename + ".sha", FileSHAHash(filename));
+                if (!ContentDownloader.Config.SkipLocalValidation)
+                    File.WriteAllBytes(filename + ".sha", FileSHAHash(filename));
                 return true; // If serialization completes without throwing an exception, return true
             }
             catch (Exception)

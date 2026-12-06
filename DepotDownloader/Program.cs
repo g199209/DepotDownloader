@@ -152,6 +152,13 @@ namespace DepotDownloader
             ContentDownloader.Config.InstallDirectory = GetParameter<string>(args, "-dir");
 
             ContentDownloader.Config.VerifyAll = HasParameter(args, "-verify-all") || HasParameter(args, "-verify_all") || HasParameter(args, "-validate");
+            ContentDownloader.Config.SkipLocalValidation = HasParameter(args, "-no-validate");
+            ContentDownloader.Config.PreviousManifestPath = GetParameter<string>(args, "-previous-manifest");
+            if (ContentDownloader.Config.VerifyAll && ContentDownloader.Config.SkipLocalValidation)
+            {
+                Console.WriteLine("Error: -no-validate cannot be combined with -validate or -verify-all.");
+                return 1;
+            }
 
             var useLancache = HasParameter(args, "-use-lancache");
             if (ContentDownloader.Config.UseChinaCdn && useLancache)
@@ -546,6 +553,8 @@ namespace DepotDownloader
             Console.WriteLine("                             prefix file path with `regex:` if you want to match with regex. each file path should be on their own line.");
             Console.WriteLine();
             Console.WriteLine("  -validate                - include checksum verification of files already downloaded");
+            Console.WriteLine("  -no-validate             - skip local file checksums; require an old manifest for existing files");
+            Console.WriteLine("  -previous-manifest <path> - use a known previous Steam-format manifest for this depot");
             Console.WriteLine("  -manifest-only           - downloads a human readable manifest for any depots that would be downloaded.");
             Console.WriteLine("  -cellid <#>              - the overridden CellID of the content server to download from.");
             Console.WriteLine("  -china-cdn               - probe for mainland China content servers and refuse overseas fallback.");
